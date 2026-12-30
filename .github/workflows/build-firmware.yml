@@ -1,16 +1,23 @@
-name: Build MaoFan packages and firmware
+name: Build firmware
 
 on:
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '43 * * * *'
+  workflow_run:
+    workflows: ["Build MaoFan apks"]
+    types: [completed]
   workflow_dispatch:
     inputs:
+      immortalwrt_version:
+        description: '指定 ImmortalWrt 版本（如 25.12.3，留空自动取最新稳定 tag）'
+        required: false
+        default: ''
       maofan_version:
-        description: '指定 MaoFan 版本（如 1.3.6，留空则取上游最新 release）'
+        description: '指定 MaoFan apk 版本（如 1.3.6，留空取最新 apk release）'
         required: false
         default: ''
       force:
-        description: '即使对应版本 release 已存在也重新构建'
+        description: '即使对应固件 release 已存在也重新构建'
         type: boolean
         default: false
 
@@ -19,15 +26,14 @@ permissions:
 
 env:
   UPSTREAM_REPO: huladabang/luci-theme-maofan
-  IMMORTALWRT_VERSION: '25.12.2'
-  SDK_URL: https://downloads.immortalwrt.org/releases/25.12.2/targets/mediatek/filogic/immortalwrt-sdk-25.12.2-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
-  IMAGEBUILDER_URL: https://downloads.immortalwrt.org/releases/25.12.2/targets/mediatek/filogic/immortalwrt-imagebuilder-25.12.2-mediatek-filogic.Linux-x86_64.tar.zst
+  DOWNLOADS_BASE: https://downloads.immortalwrt.org
 
 jobs:
   prepare:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.resolve.outputs.version }}
+      immortalwrt_version: ${{ steps.versions.outputs.immortalwrt_version }}
+      maofan_version: ${{ steps.resolve.outputs.maofan_version }}
       tag: ${{ steps.resolve.outputs.tag }}
       should_build: ${{ steps.resolve.outputs.should_build }}
     steps:
@@ -35,30 +41,69 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: 检查上游版本并决定是否构建
-        id: resolve
+      - name: 解析 ImmortalWrt 版本并检查下载站是否就绪
+        id: versions
         env:
-          GH_TOKEN: ${{ github.token }}
-          INPUT_VERSION: ${{ inputs.maofan_version }}
-          FORCE: ${{ inputs.force }}
+          INPUT_IWRT_VERSION: ${{ inputs.immortalwrt_version }}
         run: |
           set -euo pipefail
-          if [ -n "$INPUT_VERSION" ]; then
-            version="${INPUT_VERSION#v}"
+          if [ -n "$INPUT_IWRT_VERSION" ]; then
+            iwrt="${INPUT_IWRT_VERSION#v}"
           else
-            tag="$(curl -fsSL \
+            iwrt="$(bash scripts/resolve-immortalwrt-version.sh)"
+          fi
+          echo "immortalwrt_version=${iwrt}" >> "$GITHUB_OUTPUT"
+          echo "ImmortalWrt 最新稳定版本: ${iwrt}"
+
+          if output="$(bash scripts/check-immortalwrt-ready.sh "$iwrt")"; then
+            echo "$output"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$output"
+            echo "ImmortalWrt ${iwrt} 尚未打包完成，等待下次检查"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 解析 apk release 并决定是否构建固件
+        id: resolve
+        if: steps.versions.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_MAOFAN_VERSION: ${{ inputs.maofan_version }}
+          FORCE: ${{ inputs.force }}
+          IWRT_VERSION: ${{ steps.versions.outputs.immortalwrt_version }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "$INPUT_MAOFAN_VERSION" ]; then
+            version="${INPUT_MAOFAN_VERSION#v}"
+            apk_tag="maofan-v${version}"
+            if ! curl -fsS -o /dev/null \
               -H "Authorization: Bearer $GH_TOKEN" \
               -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest" | jq -r '.tag_name')"
-            version="${tag#v}"
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${apk_tag}"; then
+              echo "apk release ${apk_tag} 不存在" >&2
+              exit 1
+            fi
+          else
+            releases_json="$(curl -fsSL \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100")"
+            apk_tag="$(printf '%s' "$releases_json" \
+              | jq -r '[.[] | select(.tag_name | startswith("maofan-v"))] | .[0].tag_name // empty')"
+            if [ -z "$apk_tag" ]; then
+              echo "还没有 MaoFan apk release，等待 apk 工作流先行发布"
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            version="${apk_tag#maofan-v}"
           fi
-          if [ -z "$version" ] || [ "$version" = "null" ]; then
-            echo "无法获取上游版本" >&2
-            exit 1
-          fi
-          tag="v${version}"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+          tag="firmware-iwrt${IWRT_VERSION}-maofan${version}"
+          echo "maofan_version=${version}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "MaoFan apk 版本: ${version}"
 
           if [ "${FORCE:-false}" = "true" ]; then
             echo "强制构建 ${tag}"
@@ -70,7 +115,7 @@ jobs:
             echo "release ${tag} 已存在，跳过构建"
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           else
-            echo "发现新版本 ${tag}，开始构建"
+            echo "准备构建 ${tag}"
             echo "should_build=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -88,67 +133,8 @@ jobs:
             git push origin "refs/tags/${tag}"
           fi
 
-  build-apks:
-    needs: prepare
-    if: needs.prepare.outputs.should_build == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: 安装构建依赖
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y zstd gawk rsync libncurses-dev libssl-dev unzip bzip2 patch
-
-      - name: 准备缓存目录
-        run: mkdir -p work/cache
-
-      - name: 缓存 SDK 压缩包
-        uses: actions/cache@v4
-        with:
-          path: work/cache
-          key: immortalwrt-sdk-${{ env.IMMORTALWRT_VERSION }}-${{ runner.os }}
-
-      - name: 下载并解压 SDK
-        run: |
-          set -euo pipefail
-          if [ ! -s work/cache/sdk.tar.zst ]; then
-            curl -fL --retry 3 -o work/cache/sdk.tar.zst "$SDK_URL"
-          fi
-          rm -rf work/sdk
-          mkdir -p work/sdk
-          tar --zstd -xf work/cache/sdk.tar.zst -C work/sdk --strip-components=1
-
-      - name: 拉取上游源码
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          rm -rf work/maofan-src
-          if ! git clone --depth 1 --branch "v${VERSION}" \
-            "https://github.com/${UPSTREAM_REPO}.git" work/maofan-src; then
-            rm -rf work/maofan-src
-            git clone --depth 1 --branch "${VERSION}" \
-              "https://github.com/${UPSTREAM_REPO}.git" work/maofan-src
-          fi
-          test -f work/maofan-src/packages/luci-theme-maofan/Makefile
-
-      - name: 编译 apk
-        env:
-          SDK_DIR: ${{ github.workspace }}/work/sdk
-          MAOFAN_SRC: ${{ github.workspace }}/work/maofan-src
-          OUT_DIR: ${{ github.workspace }}/dist/apks
-        run: bash scripts/build-apks.sh
-
-      - name: 上传 apk artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: maofan-apks
-          path: dist/apks/*.apk
-          if-no-files-found: error
-
   build-firmware:
-    needs: [prepare, build-apks]
+    needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -166,11 +152,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: work/cache
-          key: immortalwrt-imagebuilder-${{ env.IMMORTALWRT_VERSION }}-${{ runner.os }}
+          key: immortalwrt-imagebuilder-${{ needs.prepare.outputs.immortalwrt_version }}-${{ runner.os }}
 
       - name: 下载并解压 ImageBuilder
+        env:
+          IWRT_VERSION: ${{ needs.prepare.outputs.immortalwrt_version }}
         run: |
           set -euo pipefail
+          IMAGEBUILDER_URL="${DOWNLOADS_BASE}/releases/${IWRT_VERSION}/targets/mediatek/filogic/immortalwrt-imagebuilder-${IWRT_VERSION}-mediatek-filogic.Linux-x86_64.tar.zst"
           if [ ! -s work/cache/imagebuilder.tar.zst ]; then
             curl -fL --retry 3 -o work/cache/imagebuilder.tar.zst "$IMAGEBUILDER_URL"
           fi
@@ -178,15 +167,31 @@ jobs:
           mkdir -p work/imagebuilder
           tar --zstd -xf work/cache/imagebuilder.tar.zst -C work/imagebuilder --strip-components=1
 
-      - name: 下载 apk artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: maofan-apks
-          path: dist/apks
+      - name: 下载 MaoFan apk release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAOFAN_VERSION: ${{ needs.prepare.outputs.maofan_version }}
+        run: |
+          set -euo pipefail
+          rm -rf dist/apks
+          mkdir -p dist/apks
+          gh release download "maofan-v${MAOFAN_VERSION}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.apk' \
+            --dir dist/apks \
+            --clobber
+          count="$(find dist/apks -maxdepth 1 -name '*.apk' | wc -l)"
+          if [ "$count" -ne 4 ]; then
+            echo "期望下载 4 个 apk，实际 ${count} 个" >&2
+            ls -lh dist/apks || true
+            exit 1
+          fi
+          ls -lh dist/apks
 
       - name: 打包 N60 Pro
         env:
           CONFIG_FILE: configs/n60pro.conf
+          IMMORTALWRT_VERSION: ${{ needs.prepare.outputs.immortalwrt_version }}
           IMAGEBUILDER_DIR: ${{ github.workspace }}/work/imagebuilder
           APK_DIR: ${{ github.workspace }}/dist/apks
           OUT_DIR: ${{ github.workspace }}/dist/firmware/n60pro
@@ -195,6 +200,7 @@ jobs:
       - name: 打包 AX3000T
         env:
           CONFIG_FILE: configs/ax3000t.conf
+          IMMORTALWRT_VERSION: ${{ needs.prepare.outputs.immortalwrt_version }}
           IMAGEBUILDER_DIR: ${{ github.workspace }}/work/imagebuilder
           APK_DIR: ${{ github.workspace }}/dist/apks
           OUT_DIR: ${{ github.workspace }}/dist/firmware/ax3000t
@@ -215,19 +221,13 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [prepare, build-apks, build-firmware]
+    needs: [prepare, build-firmware]
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: 下载 apk artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: maofan-apks
-          path: dist/apks
 
       - name: 下载 N60 Pro 固件 artifact
         uses: actions/download-artifact@v4
@@ -246,7 +246,6 @@ jobs:
           set -euo pipefail
           rm -rf release
           mkdir -p release
-          cp dist/apks/*.apk release/
           find dist/firmware -type f \
             \( -name '*.bin' -o -name '*.itb' -o -name '*.fip' -o -name '*.manifest' -o -name '*.json' \) \
             ! -name 'profiles.json' \
@@ -257,21 +256,23 @@ jobs:
             ls -lh
           )
 
-      - name: 发布 GitHub Release
+      - name: 发布固件 GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.prepare.outputs.version }}
+          IWRT_VERSION: ${{ needs.prepare.outputs.immortalwrt_version }}
+          MAOFAN_VERSION: ${{ needs.prepare.outputs.maofan_version }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
-          notes="MaoFan v${VERSION} (ImmortalWrt ${IMMORTALWRT_VERSION})"
-          notes="${notes}\n\n- 上游: https://github.com/${UPSTREAM_REPO}/releases/tag/v${VERSION}"
+          notes="ImmortalWrt ${IWRT_VERSION} + MaoFan apk ${MAOFAN_VERSION} 固件"
+          notes="${notes}\n\n- MaoFan apk release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/maofan-v${MAOFAN_VERSION}"
+          notes="${notes}\n- ImmortalWrt 下载: https://downloads.immortalwrt.org/releases/${IWRT_VERSION}/targets/mediatek/filogic/"
           notes="${notes}\n- 设备: N60 Pro / Xiaomi AX3000T"
-          notes="${notes}\n- 包含 apk 包、两台设备的 sysupgrade 固件和 SHA256SUMS.txt"
+          notes="${notes}\n- 包含两台设备的固件、manifest 和 SHA256SUMS.txt"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release/* --clobber
           else
             gh release create "$TAG" release/* \
-              --title "MaoFan v${VERSION} (ImmortalWrt ${IMMORTALWRT_VERSION})" \
+              --title "Firmware ImmortalWrt ${IWRT_VERSION} + MaoFan ${MAOFAN_VERSION}" \
               --notes "$(printf '%b' "$notes")"
           fi

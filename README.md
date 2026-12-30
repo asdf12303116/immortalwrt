@@ -1,41 +1,66 @@
 # ImmortalWrt 自定义构建
 
-通过 GitHub Actions 自动从上游 [luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) 编译 MaoFan apk，并用 ImmortalWrt 25.12.2 ImageBuilder 打包两台设备的固件：
+通过 GitHub Actions 维护两台设备的固件和 MaoFan 主题 apk：
 
-- N60 Pro（`netcore_n60-pro`）：保留完整自定义包和第三方 nikki 源
-- Xiaomi AX3000T（`xiaomi_mi-router-ax3000t`）：子 mesh 节点，仅使用官方源并加入 MaoFan
+- N60 Pro（`netcore_n60-pro`）：完整自定义包 + 第三方 nikki 源
+- Xiaomi AX3000T（`xiaomi_mi-router-ax3000t`）：子 mesh 节点，仅官方源并加入 MaoFan
+
+apk 编译和固件打包拆成两套独立工作流，各自检查上游更新。
 
 ## 工作流
 
-`.github/workflows/release.yml`：
+### `.github/workflows/build-apks.yml`（编译 apk）
 
-1. 定时（每 6 小时）或手动触发，检查上游最新 release/tag。
-2. 如果当前仓库还没有该版本对应的 tag/release，则自动创建 tag（如 `v1.3.6`）。
-3. 下载 ImmortalWrt 25.12.2 SDK 编译 4 个 apk：
+1. 每 6 小时定时检查或手动触发，取上游 `huladabang/luci-theme-maofan` 最新 release。
+2. 如果仓库里还没有对应 tag/release（如 `maofan-v1.3.6`），自动打 tag。
+3. 自动选择最新已发布 SDK 的 ImmortalWrt 版本（目前 25.12.3 尚未打包出 SDK 时会自动用 25.12.2）。
+4. 编译 4 个 apk：
    - `luci-theme-maofan`
    - `luci-app-maofan`
    - `maofan-data`
    - `maofan-stun`
-4. 下载 ImmortalWrt 25.12.2 ImageBuilder，把 apk 放入本地仓库后分别打包 N60 Pro 和 AX3000T。
-5. 创建 GitHub Release，上传 apk、两台设备的固件、manifest 和 `SHA256SUMS.txt`。
+5. 发布 apk release：4 个 apk + `SHA256SUMS.txt`。
 
-手动触发时可在 Actions 页面指定 MaoFan 版本或勾选强制重新构建。
+手动触发可指定 MaoFan 版本、ImmortalWrt SDK 版本和 `force`。
+
+### `.github/workflows/build-firmware.yml`（打包固件）
+
+1. 每小时定时检查、手动触发，或 apk 工作流完成后自动触发。
+2. 从 `immortalwrt/immortalwrt` 最新稳定 tag 解析版本（如 `25.12.3`）。
+3. **就绪检查**：确认下载站 `downloads.immortalwrt.org/releases/<ver>/targets/mediatek/filogic/` 已完整发布：
+   - ImageBuilder 压缩包
+   - target `packages/packages.adb`
+   - `profiles.json` 且包含 N60 Pro / AX3000T
+   - aarch64_cortex-a53 的 base / luci / packages / routing / telephony feed
+   - kmods 对应内核版本的 `packages.adb`
+   - 未就绪则跳过本次构建，等待下一次检查
+4. 从本仓库最新 `maofan-v*` release 下载 4 个 apk。
+5. 用对应版本的 ImageBuilder 打包 N60 Pro 和 AX3000T。
+6. 发布固件 release：`firmware-iwrt<ImmortalWrt版本>-maofan<MaoFan版本>`，包含两台设备固件、manifest 和 `SHA256SUMS.txt`。
+
+手动触发可指定 ImmortalWrt 版本、MaoFan apk 版本和 `force`；指定版本仍会经过就绪检查。
 
 ## 目录结构
 
 ```text
 .
-├── .github/workflows/release.yml
+├── .github/workflows/
+│   ├── build-apks.yml
+│   └── build-firmware.yml
 ├── configs/
 │   ├── n60pro.conf
 │   └── ax3000t.conf
 ├── scripts/
 │   ├── build-apks.sh
-│   └── build-images.sh
+│   ├── build-images.sh
+│   ├── check-immortalwrt-ready.sh
+│   ├── resolve-immortalwrt-sdk-version.sh
+│   ├── resolve-immortalwrt-version.sh
+│   └── resolve-maofan-version.sh
 └── README.md
 ```
 
-`local/` 目录用于存放本地离线备份和构建产物，已在 `.gitignore` 中忽略，不会提交到 Git。
+`local/` 目录用于本地离线备份和构建产物，已在 `.gitignore` 中忽略，不会提交到 Git。
 
 ## 配置说明
 
@@ -45,5 +70,6 @@
 - `PACKAGES`：额外安装的软件包列表
 - `EXTRA_REPO_URLS`：追加的第三方软件源
 - `EXTRA_REPO_KEYS`：第三方软件源公钥下载地址
+- `IMMORTALWRT_VERSION`：默认 `25.12.2`，实际打包时由工作流按就绪版本覆盖
 
-修改包列表后，在 Actions 页面手动触发并勾选 `force` 即可重新发布当前版本。
+修改包列表后，在 Actions 页面手动触发 `Build firmware` 并勾选 `force` 即可重新发布固件。
