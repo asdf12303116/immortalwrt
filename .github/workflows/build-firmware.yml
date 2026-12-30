@@ -41,26 +41,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: 解析 ImmortalWrt 版本并检查下载站是否就绪
+      - name: 解析最新已完成打包的 ImmortalWrt 版本
         id: versions
         env:
           INPUT_IWRT_VERSION: ${{ inputs.immortalwrt_version }}
         run: |
           set -euo pipefail
-          if [ -n "$INPUT_IWRT_VERSION" ]; then
-            iwrt="${INPUT_IWRT_VERSION#v}"
-          else
-            iwrt="$(bash scripts/resolve-immortalwrt-version.sh)"
-          fi
-          echo "immortalwrt_version=${iwrt}" >> "$GITHUB_OUTPUT"
-          echo "ImmortalWrt 最新稳定版本: ${iwrt}"
-
-          if output="$(bash scripts/check-immortalwrt-ready.sh "$iwrt")"; then
-            echo "$output"
+          if iwrt="$(bash scripts/resolve-immortalwrt-ready-version.sh "$INPUT_IWRT_VERSION")"; then
+            echo "immortalwrt_version=${iwrt}" >> "$GITHUB_OUTPUT"
             echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "ImmortalWrt 使用版本: ${iwrt}"
           else
-            echo "$output"
-            echo "ImmortalWrt ${iwrt} 尚未打包完成，等待下次检查"
+            echo "没有已完成的 ImmortalWrt 版本，跳过本次构建"
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
 

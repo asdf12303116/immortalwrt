@@ -26,19 +26,19 @@ apk 编译和固件打包拆成两套独立工作流，各自检查上游更新�
 ### `.github/workflows/build-firmware.yml`（打包固件）
 
 1. 每天北京时间 04:43 定时检查、手动触发，或 apk 工作流完成后自动触发。
-2. 从 `immortalwrt/immortalwrt` 最新稳定 tag 解析版本（如 `25.12.3`）。
-3. **就绪检查**：确认下载站 `downloads.immortalwrt.org/releases/<ver>/targets/mediatek/filogic/` 已完整发布：
+2. 从 `immortalwrt/immortalwrt` 稳定 tag 列表按从新到旧查找（如 `25.12.3 → 25.12.2 → ...`）。
+3. **就绪检查与回退**：确认下载站 `downloads.immortalwrt.org/releases/<ver>/targets/mediatek/filogic/` 已完整发布：
    - ImageBuilder 压缩包
    - target `packages/packages.adb`
    - `profiles.json` 且包含 N60 Pro / AX3000T
    - aarch64_cortex-a53 的 base / luci / packages / routing / telephony feed
    - kmods 对应内核版本的 `packages.adb`
-   - 未就绪则跳过本次构建，等待下一次检查
+   - 如果最新版本未完成，自动回退到上一个已完成版本并使用它构建（例如 `25.12.3` 未完成时使用 `25.12.2`）；全部未就绪才跳过
 4. 从本仓库最新 `maofan-v*` release 下载 4 个 apk。
-5. 用对应版本的 ImageBuilder 打包 N60 Pro 和 AX3000T。
+5. 用选中的 ImageBuilder 版本打包 N60 Pro 和 AX3000T。
 6. 发布固件 release：`firmware-iwrt<ImmortalWrt版本>-maofan<MaoFan版本>`，包含两台设备固件、manifest 和 `SHA256SUMS.txt`。
 
-手动触发可指定 ImmortalWrt 版本、MaoFan apk 版本和 `force`；指定版本仍会经过就绪检查。
+手动触发可指定 ImmortalWrt 版本、MaoFan apk 版本和 `force`；指定版本未完成时也会回退到最近一个已完成版本。
 
 ## 目录结构
 
@@ -54,6 +54,7 @@ apk 编译和固件打包拆成两套独立工作流，各自检查上游更新�
 │   ├── build-apks.sh
 │   ├── build-images.sh
 │   ├── check-immortalwrt-ready.sh
+│   ├── resolve-immortalwrt-ready-version.sh
 │   ├── resolve-immortalwrt-sdk-version.sh
 │   ├── resolve-immortalwrt-version.sh
 │   └── resolve-maofan-version.sh
