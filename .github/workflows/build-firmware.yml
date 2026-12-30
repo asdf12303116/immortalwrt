@@ -2,7 +2,7 @@ name: Build firmware
 
 on:
   schedule:
-    - cron: '43 * * * *'
+    - cron: '43 20 * * *'
   workflow_run:
     workflows: ["Build MaoFan apks"]
     types: [completed]

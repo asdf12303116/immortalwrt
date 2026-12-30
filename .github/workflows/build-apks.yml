@@ -2,7 +2,7 @@ name: Build MaoFan apks
 
 on:
   schedule:
-    - cron: '29 */6 * * *'
+    - cron: '29 19 * * *'
   workflow_dispatch:
     inputs:
       maofan_version:

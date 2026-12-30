@@ -11,7 +11,7 @@ apk 编译和固件打包拆成两套独立工作流，各自检查上游更新�
 
 ### `.github/workflows/build-apks.yml`（编译 apk）
 
-1. 每 6 小时定时检查或手动触发，取上游 `huladabang/luci-theme-maofan` 最新 release。
+1. 每天北京时间 03:29 定时检查或手动触发，取上游 `huladabang/luci-theme-maofan` 最新 release。
 2. 如果仓库里还没有对应 tag/release（如 `maofan-v1.3.6`），自动打 tag。
 3. 自动选择最新已发布 SDK 的 ImmortalWrt 版本（目前 25.12.3 尚未打包出 SDK 时会自动用 25.12.2）。
 4. 编译 4 个 apk：
@@ -25,7 +25,7 @@ apk 编译和固件打包拆成两套独立工作流，各自检查上游更新�
 
 ### `.github/workflows/build-firmware.yml`（打包固件）
 
-1. 每小时定时检查、手动触发，或 apk 工作流完成后自动触发。
+1. 每天北京时间 04:43 定时检查、手动触发，或 apk 工作流完成后自动触发。
 2. 从 `immortalwrt/immortalwrt` 最新稳定 tag 解析版本（如 `25.12.3`）。
 3. **就绪检查**：确认下载站 `downloads.immortalwrt.org/releases/<ver>/targets/mediatek/filogic/` 已完整发布：
    - ImageBuilder 压缩包
