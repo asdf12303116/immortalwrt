@@ -271,6 +271,13 @@ jobs:
           notes="${notes}\n- 设备: N60 Pro / Xiaomi AX3000T"
           notes="${notes}\n- 包含两台设备的固件、manifest 和 SHA256SUMS.txt"
           if gh release view "$TAG" >/dev/null 2>&1; then
+            while IFS= read -r asset; do
+              [ -n "$asset" ] || continue
+              if [ ! -f "release/${asset}" ]; then
+                echo "删除旧资产 ${asset}"
+                gh release delete-asset "$TAG" "$asset" --yes
+              fi
+            done < <(gh release view "$TAG" --json assets -q '.assets[].name')
             gh release upload "$TAG" release/* --clobber
           else
             gh release create "$TAG" release/* \
