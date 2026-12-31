@@ -71,6 +71,10 @@ jobs:
           IWRT_VERSION: ${{ steps.versions.outputs.immortalwrt_version }}
         run: |
           set -euo pipefail
+          releases_json="$(curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100")"
 
           if [ -n "$INPUT_MAOFAN_VERSION" ]; then
             version="${INPUT_MAOFAN_VERSION#v}"
@@ -83,10 +87,6 @@ jobs:
               exit 1
             fi
           else
-            releases_json="$(curl -fsSL \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100")"
             version="$(printf '%s' "$releases_json" \
               | jq -r '.[].tag_name | select(startswith("maofan-v"))' \
               | sed 's/^maofan-v//' \
@@ -100,24 +100,47 @@ jobs:
             fi
           fi
 
-          tag="firmware-iwrt${IWRT_VERSION}-maofan${version}"
           echo "maofan_version=${version}" >> "$GITHUB_OUTPUT"
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "MaoFan apk 版本: ${version}"
 
+          should_build=false
           if [ "${FORCE:-false}" = "true" ]; then
-            echo "强制构建 ${tag}"
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-          elif curl -fsS -o /dev/null \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${tag}"; then
-            echo "release ${tag} 已存在，跳过构建"
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "强制构建（ImmortalWrt ${IWRT_VERSION} + MaoFan ${version}）"
+            should_build=true
           else
-            echo "准备构建 ${tag}"
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            existing_tag="$(printf '%s' "$releases_json" | jq -r \
+              --arg iwrt "$IWRT_VERSION" \
+              --arg mf "$version" \
+              '.[] | select((.body // "") | contains("- ImmortalWrt: " + $iwrt))
+                  | select((.body // "") | contains("- MaoFan apk: " + $mf))
+                  | .tag_name' | head -n 1 || true)"
+            if [ -n "$existing_tag" ]; then
+              echo "组合 ImmortalWrt ${IWRT_VERSION} + MaoFan ${version} 已有固件 release: ${existing_tag}，跳过构建"
+              should_build=false
+            else
+              echo "发现新的固件构建组合，准备构建"
+              should_build=true
+            fi
           fi
+
+          if [ "$should_build" != "true" ]; then
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          build_date="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          tag_prefix="${IWRT_VERSION}-${build_date}-"
+          last_seq="$(printf '%s' "$releases_json" \
+            | jq -r --arg prefix "$tag_prefix" \
+              '.[].tag_name | select(startswith($prefix)) | ltrimstr($prefix)' \
+            | grep -E '^[0-9]+$' \
+            | sort -n \
+            | tail -n 1 || true)"
+          next_seq=$(( ${last_seq:-0} + 1 ))
+          tag="${tag_prefix}${next_seq}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          echo "将创建固件 tag: ${tag}"
 
       - name: 创建 tag（如果不存在）
         if: steps.resolve.outputs.should_build == 'true'
@@ -265,11 +288,22 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
+          suffix="${TAG#${IWRT_VERSION}-}"
+          build_stamp="${suffix%-*}"
+          seq="${suffix##*-}"
+          if printf '%s' "$build_stamp" | grep -qE '^[0-9]{8}$'; then
+            date_display="${build_stamp:0:4}-${build_stamp:4:2}-${build_stamp:6:2}"
+            title="ImmortalWrt ${IWRT_VERSION} + MaoFan ${MAOFAN_VERSION} (${date_display} #${seq})"
+          else
+            title="ImmortalWrt ${IWRT_VERSION} + MaoFan ${MAOFAN_VERSION} (${suffix})"
+          fi
           notes="ImmortalWrt ${IWRT_VERSION} + MaoFan apk ${MAOFAN_VERSION} 固件"
-          notes="${notes}\n\n- MaoFan apk release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/maofan-v${MAOFAN_VERSION}"
+          notes="${notes}\n\n- ImmortalWrt: ${IWRT_VERSION}"
+          notes="${notes}\n- MaoFan apk: ${MAOFAN_VERSION}"
+          notes="${notes}\n- MaoFan apk release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/maofan-v${MAOFAN_VERSION}"
           notes="${notes}\n- ImmortalWrt 下载: https://downloads.immortalwrt.org/releases/${IWRT_VERSION}/targets/mediatek/filogic/"
           notes="${notes}\n- 设备: N60 Pro / Xiaomi AX3000T"
-          notes="${notes}\n- 包含两台设备的固件、manifest 和 SHA256SUMS.txt"
+          notes="${notes}\n- 包含两台设备的 sysupgrade 固件、manifest 和 SHA256SUMS.txt"
           if gh release view "$TAG" >/dev/null 2>&1; then
             while IFS= read -r asset; do
               [ -n "$asset" ] || continue
@@ -279,8 +313,9 @@ jobs:
               fi
             done < <(gh release view "$TAG" --json assets -q '.assets[].name')
             gh release upload "$TAG" release/* --clobber
+            gh release edit "$TAG" --title "$title" --notes "$(printf '%b' "$notes")"
           else
             gh release create "$TAG" release/* \
-              --title "Firmware ImmortalWrt ${IWRT_VERSION} + MaoFan ${MAOFAN_VERSION}" \
+              --title "$title" \
               --notes "$(printf '%b' "$notes")"
           fi

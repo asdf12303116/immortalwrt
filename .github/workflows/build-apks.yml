@@ -207,6 +207,9 @@ jobs:
           notes="${notes}\n- 同时上传 SHA256SUMS.txt"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release/* --clobber
+            gh release edit "$TAG" \
+              --title "MaoFan v${VERSION} apks" \
+              --notes "$(printf '%b' "$notes")"
           else
             gh release create "$TAG" release/* \
               --title "MaoFan v${VERSION} apks" \

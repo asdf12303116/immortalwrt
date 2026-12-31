@@ -19,7 +19,7 @@ apk 编译和固件打包拆成两套独立工作流，各自检查上游更新�
    - `luci-app-maofan`
    - `maofan-data`
    - `maofan-stun`
-5. 发布 apk release：4 个 apk + `SHA256SUMS.txt`。
+5. 发布 apk release：tag 为 `maofan-v<MaoFan版本>`，说明中记录本次编译使用的 ImmortalWrt SDK 版本，包含 4 个 apk + `SHA256SUMS.txt`。
 
 手动触发可指定 MaoFan 版本、ImmortalWrt SDK 版本和 `force`。
 
@@ -36,9 +36,9 @@ apk 编译和固件打包拆成两套独立工作流，各自检查上游更新�
    - 如果最新版本未完成，只回退到紧邻的上一个稳定版（例如 `25.12.3` 未完成时使用 `25.12.2`）；两个版本都未就绪才跳过
 4. 从本仓库 `maofan-v*` release 中按版本号取最大的 release 下载 4 个 apk。
 5. 从下载站 `sha256sums` 动态解析 ImageBuilder 文件名并校验 sha256，然后打包 N60 Pro 和 AX3000T。
-6. 发布固件 release：`firmware-iwrt<ImmortalWrt版本>-maofan<MaoFan版本>`，只包含两台设备的 sysupgrade 固件、manifest 和 `SHA256SUMS.txt`。
+6. 发布固件 release：tag 格式为 `<ImmortalWrt版本>-<北京时间日期YYYYMMDD>-<序号>`（如 `25.12.2-20261231-1`，同一天多次发布依次 `-2`、`-3`），标题为 `ImmortalWrt <版本> + MaoFan <版本> (<日期> #<序号>)`，只包含两台设备的 sysupgrade 固件、manifest 和 `SHA256SUMS.txt`。
 
-手动触发可指定 ImmortalWrt 版本、MaoFan apk 版本和 `force`；指定版本未完成时只回退到它的上一个稳定版（不会使用更新版本）。
+构建判断：如果仓库中已有包含相同 `ImmortalWrt` 与 `MaoFan apk` 版本组合的固件 release 就跳过；出现新 MaoFan apk release 或新的 ImmortalWrt 可用版本时自动构建。手动触发可指定版本并勾选 `force`，会生成当天下一个序号的新 release（适合配置改动或拉取更新后的软件包版本）。指定 ImmortalWrt 版本未完成时只回退到它的上一个稳定版（不会使用更新版本）。
 
 ## 目录结构
 
@@ -73,6 +73,6 @@ apk 编译和固件打包拆成两套独立工作流，各自检查上游更新�
 - `EXTRA_REPO_URLS`：追加的第三方软件源
 - `EXTRA_REPO_KEYS`：第三方软件源公钥下载地址
 - `IMMORTALWRT_VERSION`：默认 `25.12.2`，实际打包时由工作流按就绪版本覆盖
-- 两台设备均包含 `usteer` + `luci-app-usteer` + `luci-i18n-usteer-zh-cn` 漫游引导组件
+- N60 Pro 包含 `usteer` + `luci-app-usteer` + `luci-i18n-usteer-zh-cn` 漫游引导组件；AX3000T 只包含 `usteer` 本体
 
 修改包列表后，在 Actions 页面手动触发 `Build firmware` 并勾选 `force` 即可重新发布固件。
