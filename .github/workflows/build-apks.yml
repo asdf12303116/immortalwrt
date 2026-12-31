@@ -21,6 +21,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-apks-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   UPSTREAM_REPO: huladabang/luci-theme-maofan
   DOWNLOADS_BASE: https://downloads.immortalwrt.org
@@ -124,10 +128,12 @@ jobs:
           SDK_VERSION: ${{ needs.prepare.outputs.sdk_version }}
         run: |
           set -euo pipefail
-          SDK_URL="${DOWNLOADS_BASE}/releases/${SDK_VERSION}/targets/mediatek/filogic/immortalwrt-sdk-${SDK_VERSION}-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+          read -r SDK_FILE SDK_SHA < <(bash scripts/get-immortalwrt-artifact.sh "$SDK_VERSION" sdk)
+          SDK_URL="${DOWNLOADS_BASE}/releases/${SDK_VERSION}/targets/mediatek/filogic/${SDK_FILE}"
           if [ ! -s work/cache/sdk.tar.zst ]; then
             curl -fL --retry 3 -o work/cache/sdk.tar.zst "$SDK_URL"
           fi
+          echo "${SDK_SHA}  work/cache/sdk.tar.zst" | sha256sum -c -
           rm -rf work/sdk
           mkdir -p work/sdk
           tar --zstd -xf work/cache/sdk.tar.zst -C work/sdk --strip-components=1

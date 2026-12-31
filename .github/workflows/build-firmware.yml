@@ -24,12 +24,17 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-firmware-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   UPSTREAM_REPO: huladabang/luci-theme-maofan
   DOWNLOADS_BASE: https://downloads.immortalwrt.org
 
 jobs:
   prepare:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     outputs:
       immortalwrt_version: ${{ steps.versions.outputs.immortalwrt_version }}
@@ -82,14 +87,17 @@ jobs:
               -H "Authorization: Bearer $GH_TOKEN" \
               -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100")"
-            apk_tag="$(printf '%s' "$releases_json" \
-              | jq -r '[.[] | select(.tag_name | startswith("maofan-v"))] | .[0].tag_name // empty')"
-            if [ -z "$apk_tag" ]; then
+            version="$(printf '%s' "$releases_json" \
+              | jq -r '.[].tag_name | select(startswith("maofan-v"))' \
+              | sed 's/^maofan-v//' \
+              | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V \
+              | tail -n 1 || true)"
+            if [ -z "$version" ]; then
               echo "还没有 MaoFan apk release，等待 apk 工作流先行发布"
               echo "should_build=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            version="${apk_tag#maofan-v}"
           fi
 
           tag="firmware-iwrt${IWRT_VERSION}-maofan${version}"
@@ -151,10 +159,12 @@ jobs:
           IWRT_VERSION: ${{ needs.prepare.outputs.immortalwrt_version }}
         run: |
           set -euo pipefail
-          IMAGEBUILDER_URL="${DOWNLOADS_BASE}/releases/${IWRT_VERSION}/targets/mediatek/filogic/immortalwrt-imagebuilder-${IWRT_VERSION}-mediatek-filogic.Linux-x86_64.tar.zst"
+          read -r IB_FILE IB_SHA < <(bash scripts/get-immortalwrt-artifact.sh "$IWRT_VERSION" imagebuilder)
+          IMAGEBUILDER_URL="${DOWNLOADS_BASE}/releases/${IWRT_VERSION}/targets/mediatek/filogic/${IB_FILE}"
           if [ ! -s work/cache/imagebuilder.tar.zst ]; then
             curl -fL --retry 3 -o work/cache/imagebuilder.tar.zst "$IMAGEBUILDER_URL"
           fi
+          echo "${IB_SHA}  work/cache/imagebuilder.tar.zst" | sha256sum -c -
           rm -rf work/imagebuilder
           mkdir -p work/imagebuilder
           tar --zstd -xf work/cache/imagebuilder.tar.zst -C work/imagebuilder --strip-components=1
@@ -239,8 +249,7 @@ jobs:
           rm -rf release
           mkdir -p release
           find dist/firmware -type f \
-            \( -name '*.bin' -o -name '*.itb' -o -name '*.fip' -o -name '*.manifest' -o -name '*.json' \) \
-            ! -name 'profiles.json' \
+            \( -name '*sysupgrade*' -o -name '*.manifest' \) \
             -exec cp -t release {} +
           (
             cd release

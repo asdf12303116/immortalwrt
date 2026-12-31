@@ -31,10 +31,10 @@ mkdir -p "$IMAGEBUILDER_DIR/packages" "$IMAGEBUILDER_DIR/keys"
 
 # 清理旧版本 MaoFan apk，避免本地仓库同时存在多个版本
 rm -f \
-  "$IMAGEBUILDER_DIR"/packages/luci-theme-maofan_*.apk \
-  "$IMAGEBUILDER_DIR"/packages/luci-app-maofan_*.apk \
-  "$IMAGEBUILDER_DIR"/packages/maofan-data_*.apk \
-  "$IMAGEBUILDER_DIR"/packages/maofan-stun_*.apk
+  "$IMAGEBUILDER_DIR"/packages/luci-theme-maofan-*.apk \
+  "$IMAGEBUILDER_DIR"/packages/luci-app-maofan-*.apk \
+  "$IMAGEBUILDER_DIR"/packages/maofan-data-*.apk \
+  "$IMAGEBUILDER_DIR"/packages/maofan-stun-*.apk
 cp -f "${apks[@]}" "$IMAGEBUILDER_DIR/packages/"
 
 # 追加配置中指定的第三方软件源

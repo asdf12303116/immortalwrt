@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 解析最新一个已在下载站完整发布的 ImmortalWrt 稳定版
-# 如果最新 tag 尚未打包完成，自动回退到上一个已完成的版本
-# 可选参数：优先尝试的起始版本（未完成时仍会继续回退）
+# 如果最新 tag 尚未打包完成，只回退到紧邻的上一个稳定版
+# 可选参数：优先尝试的起始版本（未完成时只回退到它的上一个稳定版，不会尝试更新版本）
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,11 +23,19 @@ fi
 candidates=()
 if [ -n "$REQUESTED" ]; then
   candidates+=("$REQUESTED")
+  # 找到紧邻的、严格小于指定版本的上一个稳定版
   for v in "${versions[@]}"; do
-    [ "$v" = "$REQUESTED" ] || candidates+=("$v")
+    if [ "$v" != "$REQUESTED" ] \
+      && [ "$(printf '%s\n%s\n' "$v" "$REQUESTED" | sort -V | head -n 1)" = "$v" ]; then
+      candidates+=("$v")
+      break
+    fi
   done
 else
-  candidates=("${versions[@]}")
+  candidates+=("${versions[0]}")
+  if [ "${#versions[@]}" -gt 1 ]; then
+    candidates+=("${versions[1]}")
+  fi
 fi
 
 for v in "${candidates[@]}"; do
@@ -38,7 +46,7 @@ for v in "${candidates[@]}"; do
     exit 0
   else
     printf '%s\n' "$output" >&2
-    echo "ImmortalWrt ${v} 尚未打包完成，尝试上一个版本" >&2
+    echo "ImmortalWrt ${v} 不可用" >&2
   fi
 done
 
