@@ -113,11 +113,13 @@ jobs:
             existing_tag="$(printf '%s' "$releases_json" | jq -r \
               --arg iwrt "$IWRT_VERSION" \
               --arg mf "$version" \
+              --arg hp "hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}" \
               '.[] | select((.body // "") | contains("- ImmortalWrt: " + $iwrt))
                   | select((.body // "") | contains("- MaoFan apk: " + $mf))
+                  | select((.body // "") | contains("- hostapd apk: " + $hp))
                   | .tag_name' | head -n 1 || true)"
             if [ -n "$existing_tag" ]; then
-              echo "组合 ImmortalWrt ${IWRT_VERSION} + MaoFan ${version} 已有固件 release: ${existing_tag}，跳过构建"
+              echo "组合 ImmortalWrt ${IWRT_VERSION} + MaoFan ${version} + hostapd r${HOSTAPD_PKG_RELEASE} 已有固件 release: ${existing_tag}，跳过构建"
               should_build=false
             else
               echo "发现新的固件构建组合，准备构建"
