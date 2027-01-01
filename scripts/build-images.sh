@@ -45,7 +45,13 @@ rm -f \
   "$IMAGEBUILDER_DIR"/packages/maofan-stun-*.apk \
   "$IMAGEBUILDER_DIR"/packages/wpad-openssl-*.apk \
   "$IMAGEBUILDER_DIR"/packages/hostapd-common-*.apk
-cp -f "${apks[@]}" "${hostapd_apks[@]}" "$IMAGEBUILDER_DIR/packages/"
+cp -f "${apks[@]}" "$IMAGEBUILDER_DIR/packages/"
+for apk in "${hostapd_apks[@]}"; do
+  base="$(basename "$apk")"
+  # GitHub release 会把资产文件名中的 ~ 替换成 .，恢复为 apk 索引期望的文件名
+  base="${base/2025.08.26.ca266cc2/2025.08.26~ca266cc2}"
+  cp -f "$apk" "$IMAGEBUILDER_DIR/packages/$base"
+done
 
 # 追加配置中指定的第三方软件源
 if [ "${#EXTRA_REPO_URLS[@]}" -gt 0 ]; then
