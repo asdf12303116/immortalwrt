@@ -1,0 +1,190 @@
+name: Build hostapd apks
+
+on:
+  workflow_dispatch:
+    inputs:
+      immortalwrt_version:
+        description: 'ImmortalWrt 版本（如 25.12.3，留空默认 25.12.3）'
+        required: false
+        default: '25.12.3'
+      force:
+        description: '即使对应 hostapd release 已存在也重新构建'
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      immortalwrt_version:
+        description: 'ImmortalWrt 版本'
+        required: true
+        type: string
+      force:
+        description: '即使对应 hostapd release 已存在也重新构建'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-hostapd-${{ inputs.immortalwrt_version }}
+  cancel-in-progress: false
+
+env:
+  DOWNLOADS_BASE: https://downloads.immortalwrt.org
+  HOSTAPD_PKG_RELEASE: '12'
+  HOSTAPD_PATCH_FILE: patches/hostapd/981-FT-answer-a-repeated-FT-authentication-request-with-.patch
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      should_build: ${{ steps.resolve.outputs.should_build }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 解析版本并决定是否构建
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_IWRT_VERSION: ${{ inputs.immortalwrt_version }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_IWRT_VERSION#v}"
+          if [ -z "$version" ]; then
+            version="25.12.3"
+          fi
+          tag="hostapd-${version}-r${HOSTAPD_PKG_RELEASE}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "ImmortalWrt 版本: ${version}, hostapd release tag: ${tag}"
+
+          if [ "${FORCE:-false}" = "true" ]; then
+            echo "强制构建 ${tag}"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          elif curl -fsS -o /dev/null \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${tag}"; then
+            echo "release ${tag} 已存在，跳过构建"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "发现新的 hostapd 构建目标 ${tag}，开始构建"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-apks:
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd gawk rsync libncurses-dev libssl-dev unzip bzip2 patch
+
+      - name: 准备缓存目录
+        run: mkdir -p work/cache
+
+      - name: 缓存 SDK 压缩包
+        uses: actions/cache@v4
+        with:
+          path: work/cache
+          key: immortalwrt-sdk-${{ needs.prepare.outputs.version }}-${{ runner.os }}
+
+      - name: 下载并解压 SDK
+        env:
+          SDK_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          read -r SDK_FILE SDK_SHA < <(bash scripts/get-immortalwrt-artifact.sh "$SDK_VERSION" sdk)
+          SDK_URL="${DOWNLOADS_BASE}/releases/${SDK_VERSION}/targets/mediatek/filogic/${SDK_FILE}"
+          if [ ! -s work/cache/sdk.tar.zst ]; then
+            curl -fL --retry 3 -o work/cache/sdk.tar.zst "$SDK_URL"
+          fi
+          echo "${SDK_SHA}  work/cache/sdk.tar.zst" | sha256sum -c -
+          rm -rf work/sdk
+          mkdir -p work/sdk
+          tar --zstd -xf work/cache/sdk.tar.zst -C work/sdk --strip-components=1
+
+      - name: 拉取对应版本的 hostapd 源码
+        env:
+          IWRT_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          rm -rf work/immortalwrt-src
+          git clone --depth 1 --branch "v${IWRT_VERSION}" \
+            --filter=blob:none --sparse \
+            https://github.com/immortalwrt/immortalwrt.git work/immortalwrt-src
+          git -C work/immortalwrt-src sparse-checkout set package/network/services/hostapd
+          test -f work/immortalwrt-src/package/network/services/hostapd/Makefile
+
+      - name: 编译 hostapd apk
+        env:
+          SDK_DIR: ${{ github.workspace }}/work/sdk
+          HOSTAPD_SRC_DIR: ${{ github.workspace }}/work/immortalwrt-src/package/network/services/hostapd
+          PATCH_FILE: ${{ github.workspace }}/patches/hostapd/981-FT-answer-a-repeated-FT-authentication-request-with-.patch
+          OUT_DIR: ${{ github.workspace }}/dist/hostapd-apks
+        run: bash scripts/build-hostapd-apks.sh
+
+      - name: 上传 hostapd apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hostapd-apks
+          path: dist/hostapd-apks/*.apk
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, build-apks]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 下载 hostapd apk artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: hostapd-apks
+          path: dist/hostapd-apks
+
+      - name: 整理发布文件
+        run: |
+          set -euo pipefail
+          rm -rf release
+          mkdir -p release
+          cp dist/hostapd-apks/*.apk release/
+          (
+            cd release
+            sha256sum * > SHA256SUMS.txt
+            ls -lh
+          )
+
+      - name: 发布 hostapd apk GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          notes="ImmortalWrt ${VERSION} hostapd apk 包（wpad-openssl / hostapd-common）"
+          notes="${notes}\n\n- ImmortalWrt: ${VERSION}"
+          notes="${notes}\n- 补丁: OpenWrt main 981 FT repeated authentication request"
+          notes="${notes}\n- PKG_RELEASE: r${HOSTAPD_PKG_RELEASE}"
+          notes="${notes}\n- 同时上传 SHA256SUMS.txt"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber
+            gh release edit "$TAG" \
+              --title "hostapd ${VERSION} apks (r${HOSTAPD_PKG_RELEASE})" \
+              --notes "$(printf '%b' "$notes")"
+          else
+            gh release create "$TAG" release/* \
+              --title "hostapd ${VERSION} apks (r${HOSTAPD_PKG_RELEASE})" \
+              --notes "$(printf '%b' "$notes")"
+          fi

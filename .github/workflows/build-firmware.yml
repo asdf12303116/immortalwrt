@@ -31,6 +31,7 @@ concurrency:
 env:
   UPSTREAM_REPO: huladabang/luci-theme-maofan
   DOWNLOADS_BASE: https://downloads.immortalwrt.org
+  HOSTAPD_PKG_RELEASE: '12'
 
 jobs:
   prepare:
@@ -41,6 +42,7 @@ jobs:
       maofan_version: ${{ steps.resolve.outputs.maofan_version }}
       tag: ${{ steps.resolve.outputs.tag }}
       should_build: ${{ steps.resolve.outputs.should_build }}
+      hostapd_exists: ${{ steps.resolve.outputs.hostapd_exists }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -142,6 +144,18 @@ jobs:
           echo "should_build=true" >> "$GITHUB_OUTPUT"
           echo "将创建固件 tag: ${tag}"
 
+          hostapd_tag="hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}"
+          if curl -fsS -o /dev/null \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${hostapd_tag}"; then
+            echo "hostapd_exists=true" >> "$GITHUB_OUTPUT"
+            echo "hostapd release ${hostapd_tag} 已存在"
+          else
+            echo "hostapd_exists=false" >> "$GITHUB_OUTPUT"
+            echo "hostapd release ${hostapd_tag} 不存在，将先构建 hostapd apk"
+          fi
+
       - name: 创建 tag（如果不存在）
         if: steps.resolve.outputs.should_build == 'true'
         env:
@@ -156,9 +170,18 @@ jobs:
             git push origin "refs/tags/${tag}"
           fi
 
-  build-firmware:
+  build-hostapd:
     needs: prepare
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.hostapd_exists != 'true'
+    uses: ./.github/workflows/build-hostapd.yml
+    with:
+      immortalwrt_version: ${{ needs.prepare.outputs.immortalwrt_version }}
+      force: false
+    secrets: inherit
+
+  build-firmware:
+    needs: [prepare, build-hostapd]
+    if: ${{ always() && needs.prepare.outputs.should_build == 'true' && (needs.build-hostapd.result == 'success' || needs.build-hostapd.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -213,12 +236,35 @@ jobs:
           fi
           ls -lh dist/apks
 
+      - name: 下载 hostapd apk release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IWRT_VERSION: ${{ needs.prepare.outputs.immortalwrt_version }}
+        run: |
+          set -euo pipefail
+          rm -rf dist/hostapd-apks
+          mkdir -p dist/hostapd-apks
+          tag="hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}"
+          gh release download "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.apk' \
+            --dir dist/hostapd-apks \
+            --clobber
+          count="$(find dist/hostapd-apks -maxdepth 1 -name '*.apk' | wc -l)"
+          if [ "$count" -ne 2 ]; then
+            echo "期望下载 2 个 hostapd apk，实际 ${count} 个" >&2
+            ls -lh dist/hostapd-apks || true
+            exit 1
+          fi
+          ls -lh dist/hostapd-apks
+
       - name: 打包 N60 Pro
         env:
           CONFIG_FILE: configs/n60pro.conf
           IMMORTALWRT_VERSION: ${{ needs.prepare.outputs.immortalwrt_version }}
           IMAGEBUILDER_DIR: ${{ github.workspace }}/work/imagebuilder
           APK_DIR: ${{ github.workspace }}/dist/apks
+          HOSTAPD_APK_DIR: ${{ github.workspace }}/dist/hostapd-apks
           OUT_DIR: ${{ github.workspace }}/dist/firmware/n60pro
         run: bash scripts/build-images.sh
 
@@ -228,6 +274,7 @@ jobs:
           IMMORTALWRT_VERSION: ${{ needs.prepare.outputs.immortalwrt_version }}
           IMAGEBUILDER_DIR: ${{ github.workspace }}/work/imagebuilder
           APK_DIR: ${{ github.workspace }}/dist/apks
+          HOSTAPD_APK_DIR: ${{ github.workspace }}/dist/hostapd-apks
           OUT_DIR: ${{ github.workspace }}/dist/firmware/ax3000t
         run: bash scripts/build-images.sh
 
@@ -300,7 +347,9 @@ jobs:
           notes="ImmortalWrt ${IWRT_VERSION} + MaoFan apk ${MAOFAN_VERSION} 固件"
           notes="${notes}\n\n- ImmortalWrt: ${IWRT_VERSION}"
           notes="${notes}\n- MaoFan apk: ${MAOFAN_VERSION}"
+          notes="${notes}\n- hostapd apk: hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}"
           notes="${notes}\n- MaoFan apk release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/maofan-v${MAOFAN_VERSION}"
+          notes="${notes}\n- hostapd apk release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}"
           notes="${notes}\n- ImmortalWrt 下载: https://downloads.immortalwrt.org/releases/${IWRT_VERSION}/targets/mediatek/filogic/"
           notes="${notes}\n- 设备: N60 Pro / Xiaomi AX3000T"
           notes="${notes}\n- 包含两台设备的 sysupgrade 固件、manifest 和 SHA256SUMS.txt"
