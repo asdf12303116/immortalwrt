@@ -54,7 +54,9 @@ MaoFan apk、hostapd apk 和固件打包拆成三套工作流；hostapd apk 也�
    - 打包后断言两台 manifest 中 `wpad-openssl` 与 `hostapd-common` 均为 `2025.08.26~ca266cc2-r12`。
 7. 发布固件 release：tag 格式为 `<ImmortalWrt版本>-<北京时间日期YYYYMMDD>-<序号>`（如 `25.12.2-20261231-1`，同一天多次发布依次 `-2`、`-3`），标题为 `ImmortalWrt <版本> + MaoFan <版本> (<日期> #<序号>)`，只包含两台设备的 sysupgrade 固件、manifest 和 `SHA256SUMS.txt`。
 
-构建判断：如果仓库中已有包含相同 `ImmortalWrt`、`MaoFan apk` 与 `hostapd apk` 版本组合的固件 release 就跳过；出现新 MaoFan apk release、新 hostapd apk release 或新的 ImmortalWrt 可用版本时自动构建。手动触发可指定版本并勾选 `force`，会生成当天下一个序号的新 release（适合配置改动或拉取更新后的软件包版本）。指定 ImmortalWrt 版本未完成时只回退到它的上一个稳定版（不会使用更新版本）。
+构建判断：如果仓库中已有包含相同 `ImmortalWrt`、`MaoFan apk` 与 `hostapd apk` 版本组合的固件 release 就跳过（按 release 说明整行精确匹配，并分页检查全部 release）；出现新 MaoFan apk release、新 hostapd apk release 或新的 ImmortalWrt 可用版本时自动构建。手动触发可指定版本并勾选 `force`，会生成当天下一个序号的新 release（适合配置改动或拉取更新后的软件包版本）。指定 ImmortalWrt 版本未完成时只回退到它的上一个稳定版（不会使用更新版本）。
+
+固件 tag 只在真正发布 release 时创建，构建失败不会留下空 tag；发布前会再次检查是否已有相同组合的 release，避免重复发布。
 
 ## 目录结构
 

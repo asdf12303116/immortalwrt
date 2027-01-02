@@ -73,10 +73,8 @@ jobs:
           IWRT_VERSION: ${{ steps.versions.outputs.immortalwrt_version }}
         run: |
           set -euo pipefail
-          releases_json="$(curl -fsSL \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100")"
+          releases_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq -s 'add // []')"
 
           if [ -n "$INPUT_MAOFAN_VERSION" ]; then
             version="${INPUT_MAOFAN_VERSION#v}"
@@ -114,9 +112,9 @@ jobs:
               --arg iwrt "$IWRT_VERSION" \
               --arg mf "$version" \
               --arg hp "hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}" \
-              '.[] | select((.body // "") | contains("- ImmortalWrt: " + $iwrt))
-                  | select((.body // "") | contains("- MaoFan apk: " + $mf))
-                  | select((.body // "") | contains("- hostapd apk: " + $hp))
+              '.[] | select((.body // "") | split("\n") | any(. == "- ImmortalWrt: " + $iwrt))
+                  | select((.body // "") | split("\n") | any(. == "- MaoFan apk: " + $mf))
+                  | select((.body // "") | split("\n") | any(. == "- hostapd apk: " + $hp))
                   | .tag_name' | head -n 1 || true)"
             if [ -n "$existing_tag" ]; then
               echo "组合 ImmortalWrt ${IWRT_VERSION} + MaoFan ${version} + hostapd r${HOSTAPD_PKG_RELEASE} 已有固件 release: ${existing_tag}，跳过构建"
@@ -144,7 +142,7 @@ jobs:
           tag="${tag_prefix}${next_seq}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "should_build=true" >> "$GITHUB_OUTPUT"
-          echo "将创建固件 tag: ${tag}"
+          echo "将在发布阶段创建固件 tag: ${tag}"
 
           hostapd_tag="hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}"
           if curl -fsS -o /dev/null \
@@ -156,20 +154,6 @@ jobs:
           else
             echo "hostapd_exists=false" >> "$GITHUB_OUTPUT"
             echo "hostapd release ${hostapd_tag} 不存在，将先构建 hostapd apk"
-          fi
-
-      - name: 创建 tag（如果不存在）
-        if: steps.resolve.outputs.should_build == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag="${{ steps.resolve.outputs.tag }}"
-          if git ls-remote --tags origin "refs/tags/${tag}" | grep -q .; then
-            echo "tag ${tag} 已存在"
-          else
-            git tag "${tag}"
-            git push origin "refs/tags/${tag}"
           fi
 
   build-hostapd:
@@ -337,6 +321,20 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
+          existing_tag="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq -rs \
+              --arg iwrt "$IWRT_VERSION" \
+              --arg mf "$MAOFAN_VERSION" \
+              --arg hp "hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}" \
+              'add // [] | .[] | select((.body // "") | split("\n") | any(. == "- ImmortalWrt: " + $iwrt))
+                  | select((.body // "") | split("\n") | any(. == "- MaoFan apk: " + $mf))
+                  | select((.body // "") | split("\n") | any(. == "- hostapd apk: " + $hp))
+                  | .tag_name' | head -n 1 || true)"
+          if [ -n "$existing_tag" ] && [ "$existing_tag" != "$TAG" ]; then
+            echo "已有相同组合的固件 release: ${existing_tag}，跳过重复发布"
+            exit 0
+          fi
+
           suffix="${TAG#${IWRT_VERSION}-}"
           build_stamp="${suffix%-*}"
           seq="${suffix##*-}"
@@ -368,5 +366,6 @@ jobs:
           else
             gh release create "$TAG" release/* \
               --title "$title" \
-              --notes "$(printf '%b' "$notes")"
+              --notes "$(printf '%b' "$notes")" \
+              --target "$GITHUB_SHA"
           fi
