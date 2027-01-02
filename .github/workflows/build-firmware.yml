@@ -296,7 +296,7 @@ jobs:
 
   release:
     needs: [prepare, build-firmware]
-    if: needs.prepare.outputs.should_build == 'true'
+    if: ${{ always() && needs.prepare.outputs.should_build == 'true' && needs.build-firmware.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
