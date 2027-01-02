@@ -20,6 +20,7 @@ FILES_DIR="${FILES_DIR:-$REPO_ROOT/files}"
 
 # shellcheck source=/dev/null
 source "$CONFIG_FILE"
+DISABLED_SERVICES="${DISABLED_SERVICES:-}"
 
 IMAGEBUILDER_DIR="$(cd "$IMAGEBUILDER_DIR" && pwd)"
 APK_DIR="$(cd "$APK_DIR" && pwd)"
@@ -79,7 +80,7 @@ fi
 cd "$IMAGEBUILDER_DIR"
 
 echo "==> 开始打包 ${DEVICE_NAME} (PROFILE=${PROFILE}, ImmortalWrt ${IMMORTALWRT_VERSION})"
-make image PROFILE="$PROFILE" PACKAGES="$PACKAGES" FILES="$FILES_DIR" BIN_DIR="$OUT_DIR"
+make image PROFILE="$PROFILE" PACKAGES="$PACKAGES" FILES="$FILES_DIR" DISABLED_SERVICES="$DISABLED_SERVICES" BIN_DIR="$OUT_DIR"
 
 if ! find "$OUT_DIR" -maxdepth 1 -type f -name '*sysupgrade*' -print -quit | grep -q .; then
   echo "未找到 sysupgrade 镜像输出: $OUT_DIR" >&2

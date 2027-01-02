@@ -35,7 +35,7 @@ MaoFan apk、hostapd apk 和固件打包拆成三套工作流；hostapd apk 也�
 
 ### `.github/workflows/build-firmware.yml`（打包固件）
 
-1. 每天北京时间 04:43 定时检查、手动触发，或 apk 工作流完成后自动触发。
+1. 每天北京时间 04:43 定时检查、手动触发，或 apk 工作流完成后自动触发；手动触发始终重新打包，自动触发按组合去重。
 2. 从 `immortalwrt/immortalwrt` 稳定 tag 中取最新版本（如 `25.12.3`）。
 3. **就绪检查与单步回退**：确认下载站 `downloads.immortalwrt.org/releases/<ver>/targets/mediatek/filogic/` 已完整发布：
    - ImageBuilder 压缩包
@@ -52,11 +52,19 @@ MaoFan apk、hostapd apk 和固件打包拆成三套工作流；hostapd apk 也�
 6. 从下载站 `sha256sums` 动态解析 ImageBuilder 文件名并校验 sha256，然后打包 N60 Pro 和 AX3000T。
    - 本地 apk 目录同时放入 MaoFan 和 hostapd apk，并清理旧的 `wpad-openssl` / `hostapd-common` 文件。
    - 打包后断言两台 manifest 中 `wpad-openssl` 与 `hostapd-common` 均为 `2025.08.26~ca266cc2-r12`。
-7. 发布固件 release：tag 格式为 `<ImmortalWrt版本>-<北京时间日期YYYYMMDD>-<序号>`（如 `25.12.2-20261231-1`，同一天多次发布依次 `-2`、`-3`），标题为 `ImmortalWrt <版本> + MaoFan <版本> (<日期> #<序号>)`，只包含两台设备的 sysupgrade 固件、manifest 和 `SHA256SUMS.txt`。
+7. 发布固件 release：tag 格式为 `<ImmortalWrt版本>-<北京时间日期YYYYMMDD>-<序号>`（如 `25.12.2-20261231-1`，同一天多次发布依次 `-2`、`-3`），标题为 `ImmortalWrt <版本> + MaoFan <版本> (<日期> #<序号>)`，只包含两台设备的 sysupgrade 固件、manifest 和 `SHA256SUMS.txt`；说明中记录 `firmware config` hash。
 
-构建判断：如果仓库中已有包含相同 `ImmortalWrt`、`MaoFan apk` 与 `hostapd apk` 版本组合的固件 release 就跳过（按 release 说明整行精确匹配，并分页检查全部 release）；出现新 MaoFan apk release、新 hostapd apk release 或新的 ImmortalWrt 可用版本时自动构建。手动触发可指定版本并勾选 `force`，会生成当天下一个序号的新 release（适合配置改动或拉取更新后的软件包版本）。指定 ImmortalWrt 版本未完成时只回退到它的上一个稳定版（不会使用更新版本）。
+构建判断：
+- 自动触发（`schedule` / `workflow_run`）：按四元组精确匹配 release 说明整行并分页检查全部 release：
+  - `ImmortalWrt` 版本
+  - `MaoFan apk` 版本
+  - `hostapd apk` tag
+  - `firmware config` hash（`configs/`、`files/`、`scripts/build-images.sh`）
+  已存在相同组合就跳过整个流程；出现新 MaoFan apk、新 hostapd apk、新 ImmortalWrt 版本或固件配置变化时自动构建。
+- 手动触发（`workflow_dispatch`）：不做组合去重，始终重新打包并生成当天下一个序号的新 release，相当于显式重建入口。
+- 指定 ImmortalWrt 版本未完成时只回退到它的上一个稳定版（不会使用更新版本）。
 
-固件 tag 只在真正发布 release 时创建，构建失败不会留下空 tag；发布前会再次检查是否已有相同组合的 release，避免重复发布。
+固件 tag 只在真正发布 release 时创建，构建失败不会留下空 tag。
 
 ## 目录结构
 
@@ -97,10 +105,11 @@ MaoFan apk、hostapd apk 和固件打包拆成三套工作流；hostapd apk 也�
 
 - `PROFILE`：ImageBuilder 设备 profile
 - `PACKAGES`：额外安装的软件包列表
+- `DISABLED_SERVICES`：由 ImageBuilder 在打包阶段禁用开机启动的服务（当前为 `usteer`）
 - `EXTRA_REPO_URLS`：追加的第三方软件源
 - `EXTRA_REPO_KEYS`：第三方软件源公钥下载地址
 - `IMMORTALWRT_VERSION`：默认 `25.12.2`，实际打包时由工作流按就绪版本覆盖
-- N60 Pro 包含 `usteer` + `luci-app-usteer` + `luci-i18n-usteer-zh-cn` 漫游引导组件；AX3000T 只包含 `usteer` 本体；两台固件默认禁用 usteer 服务（见 `files/etc/uci-defaults/99-disable-usteer`，保留包和 LuCI 界面）
+- N60 Pro 包含 `usteer` + `luci-app-usteer` + `luci-i18n-usteer-zh-cn` 漫游引导组件；AX3000T 只包含 `usteer` 本体；两台固件默认禁用 usteer 服务（ImageBuilder `DISABLED_SERVICES="usteer"` + `files/etc/uci-defaults/99-disable-usteer` 设置 `enabled=0`，保留包和 LuCI 界面）
 - 两台设备均显式包含 `wpad-openssl` 和 `hostapd-common`，使用带 981 补丁的本地 r12 apk
 - 需要临时启用 usteer 时在设备上执行：
 
@@ -111,4 +120,4 @@ uci commit usteer
 /etc/init.d/usteer start
 ```
 
-修改包列表后，在 Actions 页面手动触发 `Build firmware` 并勾选 `force` 即可重新发布固件。
+修改配置、包列表或打包脚本后，可直接手动触发 `Build firmware` 重新发布固件；自动触发则依赖 `firmware config` hash 变化来识别新组合。

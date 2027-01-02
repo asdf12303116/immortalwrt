@@ -16,10 +16,6 @@ on:
         description: '指定 MaoFan apk 版本（如 1.3.6，留空取最新 apk release）'
         required: false
         default: ''
-      force:
-        description: '即使对应固件 release 已存在也重新构建'
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -43,6 +39,7 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       should_build: ${{ steps.resolve.outputs.should_build }}
       hostapd_exists: ${{ steps.resolve.outputs.hostapd_exists }}
+      config_hash: ${{ steps.resolve.outputs.config_hash }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,12 +66,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_MAOFAN_VERSION: ${{ inputs.maofan_version }}
-          FORCE: ${{ inputs.force }}
+          EVENT_NAME: ${{ github.event_name }}
           IWRT_VERSION: ${{ steps.versions.outputs.immortalwrt_version }}
         run: |
           set -euo pipefail
           releases_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
             | jq -s 'add // []')"
+
+          config_hash="$(find configs files scripts/build-images.sh -type f -print0 \
+            | sort -z \
+            | xargs -0 sha256sum \
+            | sha256sum \
+            | cut -d' ' -f1)"
+          echo "config_hash=${config_hash}" >> "$GITHUB_OUTPUT"
+          echo "固件配置 hash: ${config_hash}"
 
           if [ -n "$INPUT_MAOFAN_VERSION" ]; then
             version="${INPUT_MAOFAN_VERSION#v}"
@@ -104,20 +109,22 @@ jobs:
           echo "MaoFan apk 版本: ${version}"
 
           should_build=false
-          if [ "${FORCE:-false}" = "true" ]; then
-            echo "强制构建（ImmortalWrt ${IWRT_VERSION} + MaoFan ${version}）"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            echo "手动触发（ImmortalWrt ${IWRT_VERSION} + MaoFan ${version}），直接重新打包"
             should_build=true
           else
             existing_tag="$(printf '%s' "$releases_json" | jq -r \
               --arg iwrt "$IWRT_VERSION" \
               --arg mf "$version" \
               --arg hp "hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}" \
+              --arg ch "$config_hash" \
               '.[] | select((.body // "") | split("\n") | any(. == "- ImmortalWrt: " + $iwrt))
                   | select((.body // "") | split("\n") | any(. == "- MaoFan apk: " + $mf))
                   | select((.body // "") | split("\n") | any(. == "- hostapd apk: " + $hp))
+                  | select((.body // "") | split("\n") | any(. == "- firmware config: " + $ch))
                   | .tag_name' | head -n 1 || true)"
             if [ -n "$existing_tag" ]; then
-              echo "组合 ImmortalWrt ${IWRT_VERSION} + MaoFan ${version} + hostapd r${HOSTAPD_PKG_RELEASE} 已有固件 release: ${existing_tag}，跳过构建"
+              echo "组合 ImmortalWrt ${IWRT_VERSION} + MaoFan ${version} + hostapd r${HOSTAPD_PKG_RELEASE} + config ${config_hash} 已有固件 release: ${existing_tag}，跳过构建"
               should_build=false
             else
               echo "发现新的固件构建组合，准备构建"
@@ -132,9 +139,14 @@ jobs:
 
           build_date="$(TZ=Asia/Shanghai date +%Y%m%d)"
           tag_prefix="${IWRT_VERSION}-${build_date}-"
-          last_seq="$(printf '%s' "$releases_json" \
-            | jq -r --arg prefix "$tag_prefix" \
-              '.[].tag_name | select(startswith($prefix)) | ltrimstr($prefix)' \
+          remote_tags="$(git ls-remote --tags origin "refs/tags/${tag_prefix}*" \
+            | sed 's#.*refs/tags/##' \
+            | grep -E "^${tag_prefix}[0-9]+$" \
+            | sed "s#^${tag_prefix}##" || true)"
+          last_seq="$( { printf '%s' "$releases_json" \
+              | jq -r --arg prefix "$tag_prefix" \
+                '.[].tag_name | select(startswith($prefix)) | ltrimstr($prefix)'; \
+              printf '%s\n' "$remote_tags"; } \
             | grep -E '^[0-9]+$' \
             | sort -n \
             | tail -n 1 || true)"
@@ -318,23 +330,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IWRT_VERSION: ${{ needs.prepare.outputs.immortalwrt_version }}
           MAOFAN_VERSION: ${{ needs.prepare.outputs.maofan_version }}
+          CONFIG_HASH: ${{ needs.prepare.outputs.config_hash }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
-          existing_tag="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-            | jq -rs \
-              --arg iwrt "$IWRT_VERSION" \
-              --arg mf "$MAOFAN_VERSION" \
-              --arg hp "hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}" \
-              'add // [] | .[] | select((.body // "") | split("\n") | any(. == "- ImmortalWrt: " + $iwrt))
-                  | select((.body // "") | split("\n") | any(. == "- MaoFan apk: " + $mf))
-                  | select((.body // "") | split("\n") | any(. == "- hostapd apk: " + $hp))
-                  | .tag_name' | head -n 1 || true)"
-          if [ -n "$existing_tag" ] && [ "$existing_tag" != "$TAG" ]; then
-            echo "已有相同组合的固件 release: ${existing_tag}，跳过重复发布"
-            exit 0
-          fi
-
           suffix="${TAG#${IWRT_VERSION}-}"
           build_stamp="${suffix%-*}"
           seq="${suffix##*-}"
@@ -348,6 +347,7 @@ jobs:
           notes="${notes}\n\n- ImmortalWrt: ${IWRT_VERSION}"
           notes="${notes}\n- MaoFan apk: ${MAOFAN_VERSION}"
           notes="${notes}\n- hostapd apk: hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}"
+          notes="${notes}\n- firmware config: ${CONFIG_HASH}"
           notes="${notes}\n- MaoFan apk release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/maofan-v${MAOFAN_VERSION}"
           notes="${notes}\n- hostapd apk release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/hostapd-${IWRT_VERSION}-r${HOSTAPD_PKG_RELEASE}"
           notes="${notes}\n- ImmortalWrt 下载: https://downloads.immortalwrt.org/releases/${IWRT_VERSION}/targets/mediatek/filogic/"

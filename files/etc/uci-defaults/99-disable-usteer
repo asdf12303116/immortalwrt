@@ -1,10 +1,8 @@
 #!/bin/sh
-# 默认禁用 usteer 服务
-if uci -q get usteer.@usteer[0] >/dev/null 2>&1; then
+# 默认禁用 usteer（服务启动禁用由 ImageBuilder 的 DISABLED_SERVICES 处理）
+if ! uci -q set usteer.@usteer[0].enabled='0'; then
+	uci -q add usteer usteer
 	uci -q set usteer.@usteer[0].enabled='0'
-	uci -q commit usteer
 fi
-if [ -x /etc/init.d/usteer ]; then
-	/etc/init.d/usteer disable >/dev/null 2>&1 || true
-fi
+uci -q commit usteer
 exit 0
