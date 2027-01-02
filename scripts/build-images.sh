@@ -5,6 +5,7 @@
 #   IMAGEBUILDER_DIR   解压后的 ImageBuilder 目录
 #   APK_DIR            编译好的 maofan apk 目录
 #   HOSTAPD_APK_DIR    编译好的 hostapd apk 目录
+#   FILES_DIR          注入固件的 rootfs 文件目录（默认仓库 files/）
 #   OUT_DIR            固件输出目录
 set -euo pipefail
 
@@ -14,12 +15,16 @@ APK_DIR="${APK_DIR:?APK_DIR is required}"
 HOSTAPD_APK_DIR="${HOSTAPD_APK_DIR:?HOSTAPD_APK_DIR is required}"
 OUT_DIR="${OUT_DIR:?OUT_DIR is required}"
 
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+FILES_DIR="${FILES_DIR:-$REPO_ROOT/files}"
+
 # shellcheck source=/dev/null
 source "$CONFIG_FILE"
 
 IMAGEBUILDER_DIR="$(cd "$IMAGEBUILDER_DIR" && pwd)"
 APK_DIR="$(cd "$APK_DIR" && pwd)"
 HOSTAPD_APK_DIR="$(cd "$HOSTAPD_APK_DIR" && pwd)"
+FILES_DIR="$(cd "$FILES_DIR" && pwd)"
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
@@ -74,7 +79,7 @@ fi
 cd "$IMAGEBUILDER_DIR"
 
 echo "==> 开始打包 ${DEVICE_NAME} (PROFILE=${PROFILE}, ImmortalWrt ${IMMORTALWRT_VERSION})"
-make image PROFILE="$PROFILE" PACKAGES="$PACKAGES" BIN_DIR="$OUT_DIR"
+make image PROFILE="$PROFILE" PACKAGES="$PACKAGES" FILES="$FILES_DIR" BIN_DIR="$OUT_DIR"
 
 if ! find "$OUT_DIR" -maxdepth 1 -type f -name '*sysupgrade*' -print -quit | grep -q .; then
   echo "未找到 sysupgrade 镜像输出: $OUT_DIR" >&2

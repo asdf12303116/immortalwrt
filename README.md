@@ -69,6 +69,10 @@ MaoFan apk、hostapd apk 和固件打包拆成三套工作流；hostapd apk 也�
 ├── configs/
 │   ├── n60pro.conf
 │   └── ax3000t.conf
+├── files/
+│   └── etc/
+│       └── uci-defaults/
+│           └── 99-disable-usteer
 ├── patches/
 │   └── hostapd/
 │       └── 981-FT-answer-a-repeated-FT-authentication-request-with-.patch
@@ -96,7 +100,15 @@ MaoFan apk、hostapd apk 和固件打包拆成三套工作流；hostapd apk 也�
 - `EXTRA_REPO_URLS`：追加的第三方软件源
 - `EXTRA_REPO_KEYS`：第三方软件源公钥下载地址
 - `IMMORTALWRT_VERSION`：默认 `25.12.2`，实际打包时由工作流按就绪版本覆盖
-- N60 Pro 包含 `usteer` + `luci-app-usteer` + `luci-i18n-usteer-zh-cn` 漫游引导组件；AX3000T 只包含 `usteer` 本体
+- N60 Pro 包含 `usteer` + `luci-app-usteer` + `luci-i18n-usteer-zh-cn` 漫游引导组件；AX3000T 只包含 `usteer` 本体；两台固件默认禁用 usteer 服务（见 `files/etc/uci-defaults/99-disable-usteer`，保留包和 LuCI 界面）
 - 两台设备均显式包含 `wpad-openssl` 和 `hostapd-common`，使用带 981 补丁的本地 r12 apk
+- 需要临时启用 usteer 时在设备上执行：
+
+```sh
+uci set usteer.@usteer[0].enabled='1'
+uci commit usteer
+/etc/init.d/usteer enable
+/etc/init.d/usteer start
+```
 
 修改包列表后，在 Actions 页面手动触发 `Build firmware` 并勾选 `force` 即可重新发布固件。
